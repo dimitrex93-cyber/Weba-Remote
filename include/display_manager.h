@@ -48,7 +48,9 @@ public:
 
       uint16_t minutes = state.restzeitS / 60;
       uint16_t seconds = state.restzeitS % 60;
-      snprintf(line, sizeof(line), "Rest: %02u:%02u", minutes, seconds);
+      // Casts: %u erwartet unsigned int – uint16_t wird zu int promoted.
+      snprintf(line, sizeof(line), "Rest: %02u:%02u",
+               (unsigned)minutes, (unsigned)seconds);
       // y=56 statt 60 (Review 04.08.2026): sonst überlappte die 6x10-Zeile
       // mit der 5x7-lastAction-Zeile (Baseline 64, belegt ab Pixel 57).
       display_.drawStr(0, 56, line);

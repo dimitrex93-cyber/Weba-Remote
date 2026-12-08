@@ -2,6 +2,7 @@
 #include <string.h>
 #include <esp_sleep.h>
 #include <driver/gpio.h>
+#include <WiFi.h>   // explizit: printMacAddress() nutzt WiFi.macAddress()
 
 #include "config.h"
 #include "types.h"
@@ -12,18 +13,22 @@ RemoteState remoteState = {false, false, 0.0f, 0.0f, 0.0f, 0, 0, 0, "Boot"};
 EspNowBridge espNow;
 DisplayManager display;
 
-uint32_t nextDisplayDueMs = 0;
-uint32_t buttonDownSinceMs = 0;
-uint32_t lastUserActivityMs = 0;
-bool buttonWasDown = false;
-// Review 04.08.2026: Rate-Limit für den Hold-Poll + periodische Statusabfrage
-uint32_t lastStatusRequestMs = 0;
-uint32_t lastStatusPollMs = 0;
+static uint32_t nextDisplayDueMs = 0;
+static uint32_t buttonDownSinceMs = 0;
+static uint32_t lastUserActivityMs = 0;
+static bool buttonWasDown = false;
+// Entprellung (Review 08.12.2026)
+static bool buttonRawDown = false;
+static uint32_t buttonRawChangeMs = 0;
+// Rate-Limit für den Hold-Poll + periodische Statusabfrage
+static uint32_t lastStatusRequestMs = 0;
+static uint32_t lastStatusPollMs = 0;
 
 void handleButton();
 void printMacAddress();
 void setLastAction(const char* action);
 void enterLightSleepIfIdle(uint32_t nowMs);
+void requestStatusWithRetry();
 
 void setup() {
   Serial.begin(SERIAL_BAUD);
@@ -44,8 +49,9 @@ void setup() {
   printMacAddress();
 
   setLastAction("Ready");
-  espNow.sendCommand(ESPNOW_CMD_REQUEST_STATUS);
+  requestStatusWithRetry();
   lastUserActivityMs = millis();
+  lastStatusPollMs = millis();
 }
 
 void loop() {
@@ -72,33 +78,54 @@ void loop() {
 }
 
 void handleButton() {
-  bool isDown = (digitalRead(BUTTON_PIN) == LOW);
   uint32_t nowMs = millis();
+  bool rawDown = (digitalRead(BUTTON_PIN) == LOW);
+
+  // Entprellung (Review 08.12.2026): Ohne Filter konnte ein Preller beim
+  // Loslassen als "Kurzdruck" gewertet werden und die Heizung umschalten.
+  // Erst wenn der Pegel BUTTON_DEBOUNCE_MS stabil ist, wird er übernommen.
+  if (rawDown != buttonRawDown) {
+    buttonRawDown = rawDown;
+    buttonRawChangeMs = nowMs;
+    return;
+  }
+  if ((uint32_t)(nowMs - buttonRawChangeMs) < BUTTON_DEBOUNCE_MS) {
+    return;
+  }
+
+  bool isDown = buttonRawDown;
 
   if (isDown && !buttonWasDown) {
     buttonDownSinceMs = nowMs;
     lastUserActivityMs = nowMs;
   }
 
+  bool commandSent = false;
+
   if (!isDown && buttonWasDown) {
     uint32_t pressedMs = nowMs - buttonDownSinceMs;
     if (pressedMs >= 900) {
-      if (espNow.sendCommand(ESPNOW_CMD_STOP_HEATER)) {
+      commandSent = espNow.sendCommand(ESPNOW_CMD_STOP_HEATER);
+      if (commandSent) {
         setLastAction("Long press: STOP");
-        lastUserActivityMs = nowMs;
+      }
+    } else if (remoteState.heatingActive) {
+      commandSent = espNow.sendCommand(ESPNOW_CMD_STOP_HEATER);
+      if (commandSent) {
+        setLastAction("Short press: STOP");
       }
     } else {
-      if (remoteState.heatingActive) {
-        if (espNow.sendCommand(ESPNOW_CMD_STOP_HEATER)) {
-          setLastAction("Short press: STOP");
-          lastUserActivityMs = nowMs;
-        }
-      } else {
-        if (espNow.sendCommand(ESPNOW_CMD_START_HEATER)) {
-          setLastAction("Short press: START");
-          lastUserActivityMs = nowMs;
-        }
+      commandSent = espNow.sendCommand(ESPNOW_CMD_START_HEATER);
+      if (commandSent) {
+        setLastAction("Short press: START");
       }
+    }
+
+    if (commandSent) {
+      lastUserActivityMs = nowMs;
+      // Sofort einen Status nachfordern, statt bis zur nächsten Poll-Runde
+      // (4 s) auf dem alten Stand zu stehen (Review 08.12.2026).
+      lastStatusPollMs = nowMs - STATUS_POLL_INTERVAL_MS;
     }
   }
 
@@ -152,5 +179,18 @@ void enterLightSleepIfIdle(uint32_t nowMs) {
   // Status-Request rausgeht (Review 04.08.2026).
   delay(150);
   lastUserActivityMs = millis();
-  espNow.sendCommand(ESPNOW_CMD_REQUEST_STATUS);
+  lastStatusPollMs = millis();   // periodische Abfrage neu takten
+  requestStatusWithRetry();
+}
+
+// Nach dem Light-Sleep ist der WiFi-Stack ggf. noch nicht sendebereit –
+// ohne Wiederholung ging der erste Status-Request verloren und die Anzeige
+// blieb bis zur nächsten Poll-Runde (4 s) auf dem alten Stand.
+void requestStatusWithRetry() {
+  for (uint8_t attempt = 0; attempt < 3; ++attempt) {
+    if (espNow.sendCommand(ESPNOW_CMD_REQUEST_STATUS)) {
+      return;
+    }
+    delay(200);
+  }
 }

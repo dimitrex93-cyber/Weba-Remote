@@ -11,6 +11,11 @@ Die Firmware laeuft auf einem ESP32-C3 (Adafruit QT Py ESP32-C3) mit 0.96" SSD13
 * 10x10 Link-Symbol (WLAN-aehnlich) fuer Funkverbindung
 * Light-Sleep nach 10 Sekunden ohne Tasteraktivitaet
 * Wake-up ueber Taster
+* Tastenentprellung (25 ms): kein Fehlschalten durch Prellen beim Loslassen
+* Sende-Quittung: die Anzeige meldet einen Befehl erst als gesendet, wenn die
+  asynchrone ESP-NOW-Bestaetigung eintrifft (max. 100 ms Wartezeit)
+* Status-Request nach dem Light-Sleep wird bis zu 3x wiederholt, weil der
+  WiFi-Stack direkt nach dem Aufwachen noch nicht sendebereit ist
 
 ## Hardware
 

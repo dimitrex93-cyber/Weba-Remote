@@ -17,6 +17,11 @@
 #define STATUS_POLL_INTERVAL_MS 4000
 #define IDLE_SLEEP_TIMEOUT_MS 10000
 
+// Review 08.12.2026
+#define BUTTON_DEBOUNCE_MS 25   // Prellfilter; ohne ihn löste ein Preller beim
+                                // Loslassen einen Kurzdruck (START/STOP) aus
+#define SEND_ACK_TIMEOUT_MS 100 // Wartezeit auf die ESP-NOW-Sendebestätigung
+
 // ESP8266 heater controller MAC: 68:C6:3A:FC:CD:89
 #define HEATER_PEER_MAC_0 0x68
 #define HEATER_PEER_MAC_1 0xC6

@@ -68,6 +68,12 @@ public:
     pkt.command = static_cast<uint8_t>(cmd);
     pkt.unixTimeHint = 0;
 
+    // WICHTIG (Review 08.12.2026): Flag VOR dem Senden zurücksetzen. Vorher
+    // stand es hinter esp_now_send() – feuerte der Send-Callback schnell
+    // genug, wurde die Bestätigung sofort wieder überschrieben und ein
+    // erfolgreich gesendetes Kommando als Fehler gemeldet.
+    lastSendOk_ = false;
+
     esp_err_t err = esp_now_send(peerMac_, reinterpret_cast<const uint8_t*>(&pkt), sizeof(pkt));
     if (err != ESP_OK) {
       return false;
@@ -76,16 +82,11 @@ public:
     // ESP_OK heißt nur „in die Warteschlange gestellt". Kurz auf die
     // asynchrone Send-Bestätigung warten (max. 100 ms), damit die UI
     // keine „gesendet"-Meldung zeigt, wenn das Paket verloren geht.
-    lastSendOk_ = false;
-    uint32_t deadline = millis() + 100;
+    uint32_t deadline = millis() + SEND_ACK_TIMEOUT_MS;
     while (!lastSendOk_ && (int32_t)(millis() - deadline) < 0) {
       delay(1);
     }
     return lastSendOk_;
-  }
-
-  bool hasFreshStatus() const {
-    return hasStatus_;
   }
 
   void copyState(RemoteState& out) const {
