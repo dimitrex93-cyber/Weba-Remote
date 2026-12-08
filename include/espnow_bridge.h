@@ -115,6 +115,23 @@ private:
 
   static EspNowBridge* instance_;
 
+#if defined(ESP_IDF_VERSION_MAJOR) && (ESP_IDF_VERSION_MAJOR >= 5)
+  // ESP-IDF 5.x (Arduino-ESP32 3.x): Recv-Callback bekommt esp_now_recv_info_t,
+  // Send-Callback wifi_tx_info_t statt der reinen MAC-Adresse.
+  static void onRecvStatic(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
+    if (instance_ != nullptr && info != nullptr) {
+      instance_->onRecv(info->src_addr, data, len);
+    }
+  }
+
+  static void onSendStatic(const wifi_tx_info_t* info, esp_now_send_status_t status) {
+    (void)info;
+    if (instance_ != nullptr) {
+      instance_->lastSendOk_ = (status == ESP_NOW_SEND_SUCCESS);
+    }
+  }
+#else
+  // ESP-IDF 4.x und älter (Arduino-ESP32 2.x): klassische Signaturen.
   static void onRecvStatic(const uint8_t* mac, const uint8_t* data, int len) {
     if (instance_ != nullptr) {
       instance_->onRecv(mac, data, len);
@@ -127,8 +144,12 @@ private:
       instance_->lastSendOk_ = (status == ESP_NOW_SEND_SUCCESS);
     }
   }
+#endif
 
   void onRecv(const uint8_t* mac, const uint8_t* data, int len) {
+    if (mac == nullptr || data == nullptr) {
+      return;
+    }
     if (len != static_cast<int>(sizeof(EspNowStatusPacket))) {
       return;
     }
